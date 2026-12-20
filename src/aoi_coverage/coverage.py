@@ -30,7 +30,11 @@ def utm_crs_for(geom) -> CRS:
 def _projector(crs: CRS):
     t = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     import numpy as np
-    return lambda g: shapely.transform(g, lambda xy: np.column_stack(t.transform(xy[:, 0], xy[:, 1])))
+
+    def project(g):
+        out = shapely.transform(g, lambda xy: np.column_stack(t.transform(xy[:, 0], xy[:, 1])))
+        return out if out.is_valid else shapely.make_valid(out)  # some catalogues hold self-crossing footprints
+    return project
 
 
 def scene_coverage(aoi, scenes: list[Scene], crs: CRS | None = None) -> list[dict]:
