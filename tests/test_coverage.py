@@ -114,3 +114,11 @@ def test_kml_with_spaces_and_geometry_collection(tmp_path):
     (tmp_path / "a.geojson").write_text(json.dumps(
         {"type": "GeometryCollection", "geometries": [mapping(box(60, 50, 61, 51))]}))
     assert read_aoi(tmp_path / "a.geojson").equals(box(60, 50, 61, 51))
+
+
+def test_unknown_cloud_cover_is_not_counted_as_clear():
+    from aoi_coverage.coverage import Scene, daily_coverage
+    aoi = box(71, 51, 71.5, 51.3)
+    scenes = [Scene("x", datetime(2024, 7, 1), box(70, 50, 72, 52), cloud_cover=None)]
+    assert daily_coverage(aoi, scenes, max_cloud=20) == []
+    assert daily_coverage(aoi, scenes)[0]["coverage_pct"] == 100

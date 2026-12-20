@@ -62,14 +62,15 @@ def daily_coverage(aoi, scenes: list[Scene], max_cloud: float | None = None,
                    crs: CRS | None = None) -> list[dict]:
     """One row per date: union of that day's footprints over the AOI.
 
-    Scenes over max_cloud are ignored, so the result is "usable" coverage.
+    Scenes over max_cloud are ignored, so the result is "usable" coverage. With max_cloud set,
+    scenes with unknown cloud cover are ignored too (the STAC search drops them the same way).
     """
     crs = crs or utm_crs_for(aoi)
     proj = _projector(crs)
     aoi_m = proj(aoi)
     by_day: dict[str, list[Scene]] = defaultdict(list)
     for s in scenes:
-        if max_cloud is not None and s.cloud_cover is not None and s.cloud_cover > max_cloud:
+        if max_cloud is not None and (s.cloud_cover is None or s.cloud_cover > max_cloud):
             continue
         by_day[s.datetime.date().isoformat()].append(s)
     rows, cumulative = [], None
