@@ -1,0 +1,73 @@
+import json
+import zipfile
+from datetime import datetime, timezone
+
+import pytest
+from shapely.geometry import box
+
+from aoi_coverage import Scene, daily_coverage, read_aoi, scene_coverage, utm_crs_for
+from aoi_coverage import cli
+
+KML = """<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>field</name>
+<Polygon><outerBoundaryIs><LinearRing><coordinates>
+71.0,51.0,0 71.2,51.0,0 71.2,51.1,0 71.0,51.1,0 71.0,51.0,0
+</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>"""
+
+AOI = box(71.0, 51.0, 71.2, 51.1)
+
+
+def dt(day):
+    return datetime(2025, 7, day, 6, 0, tzinfo=timezone.utc)
+
+
+def test_read_kml_kmz_geojson(tmp_path):
+    (tmp_path / "a.kml").write_text(KML)
+    with zipfile.ZipFile(tmp_path / "a.kmz", "w") as z:
+        z.writestr("doc.kml", KML)
+    (tmp_path / "a.geojson").write_text(json.dumps(
+        {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+         "geometry": {"type": "Polygon", "coordinates": [list(AOI.exterior.coords)]}}]}))
+    for name in ("a.kml", "a.kmz", "a.geojson"):
+        assert read_aoi(tmp_path / name).equals(AOI)
+
+
+def test_read_aoi_without_polygons(tmp_path):
+    (tmp_path / "e.geojson").write_text('{"type": "FeatureCollection", "features": []}')
+    with pytest.raises(ValueError):
+        read_aoi(tmp_path / "e.geojson")
+
+
+def test_utm_zone():
+    assert utm_crs_for(AOI).to_epsg() == 32642  # Astana region
+
+
+def test_scene_coverage():
+    scenes = [Scene("full", dt(1), box(70, 50, 72, 52), 3.0),
+              Scene("half", dt(2), box(71.1, 50, 72, 52), 50.0)]
+    rows = {r["id"]: r for r in scene_coverage(AOI, scenes)}
+    assert rows["full"]["coverage_pct"] == pytest.approx(100)
+    assert rows["half"]["coverage_pct"] == pytest.approx(50, abs=0.5)
+    assert 150 < rows["full"]["covered_km2"] < 170  # ~0.2° x 0.1° at 51°N
+
+
+def test_daily_union_cloud_filter_and_cumulative():
+    scenes = [Scene("west", dt(1), box(70, 50, 71.1, 52), 5.0),
+              Scene("east", dt(1), box(71.1, 50, 72, 52), 5.0),
+              Scene("cloudy", dt(3), box(70, 50, 72, 52), 90.0),
+              Scene("west2", dt(5), box(70, 50, 71.1, 52), 1.0)]
+    rows = daily_coverage(AOI, scenes, max_cloud=20)
+    assert [r["date"] for r in rows] == ["2025-07-01", "2025-07-05"]
+    assert rows[0]["coverage_pct"] == pytest.approx(100, abs=0.01)
+    assert rows[1]["cumulative_pct"] == pytest.approx(100, abs=0.01)
+
+
+def test_cli_offline(tmp_path, monkeypatch):
+    (tmp_path / "a.kml").write_text(KML)
+    fake = [Scene("s1", dt(1), box(70, 50, 72, 52), 2.0, "sentinel-2a")]
+    monkeypatch.setattr(cli, "search_scenes", lambda *a, **k: fake)
+    out = tmp_path / "rep"
+    assert cli.main([str(tmp_path / "a.kml"), "--start", "2025-07-01", "--end", "2025-07-31",
+                     "-o", str(out)]) == 0
+    for f in ("scenes.csv", "daily.csv", "coverage.xlsx", "footprints.geojson"):
+        assert (out / f).exists()
