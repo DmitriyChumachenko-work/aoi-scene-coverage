@@ -71,3 +71,46 @@ def test_cli_offline(tmp_path, monkeypatch):
                      "-o", str(out)]) == 0
     for f in ("scenes.csv", "daily.csv", "coverage.xlsx", "footprints.geojson"):
         assert (out / f).exists()
+
+
+def test_self_crossing_footprint_does_not_stop_the_run():
+    from datetime import datetime
+    from shapely.geometry import Polygon, box
+    day = datetime(2025, 6, 1)
+    bow = Polygon([(60, 50), (61, 51), (61, 50), (60, 51)])
+    scenes = [Scene("a", day, bow), Scene("b", day, box(60, 50, 60.5, 51))]
+    aoi = box(60, 50, 61, 51)
+    assert 60 < daily_coverage(aoi, scenes)[0]["coverage_pct"] < 90
+    assert len(scene_coverage(aoi, scenes)) == 2
+
+
+def test_search_warns_when_scenes_are_left_out(monkeypatch):
+    import pystac_client
+    import pytest
+    from types import SimpleNamespace
+    from shapely.geometry import box, mapping
+    from aoi_coverage.search import search_scenes
+
+    class Catalogue:
+        def search(self, max_items, **_):
+            items = [SimpleNamespace(id=str(i), properties={"datetime": "2025-06-01T06:00:00Z"}, assets={},
+                                     geometry=mapping(box(60, 50, 61, 51))) for i in range(min(5, max_items))]
+            return SimpleNamespace(items=lambda: iter(items))
+
+    monkeypatch.setattr(pystac_client.Client, "open", lambda url: Catalogue())
+    with pytest.warns(UserWarning, match="more than 3"):
+        assert len(search_scenes(box(60, 50, 61, 51), "2025-06-01", "2025-06-02", limit=3)) == 3
+    assert len(search_scenes(box(60, 50, 61, 51), "2025-06-01", "2025-06-02", limit=5)) == 5
+
+
+def test_kml_with_spaces_and_geometry_collection(tmp_path):
+    import json
+    from shapely.geometry import box, mapping
+    from aoi_coverage import read_aoi
+    (tmp_path / "a.kml").write_text(
+        "<kml><Polygon><outerBoundaryIs><LinearRing><coordinates>60, 50, 0 61, 50, 0 61, 51, 0 60, 51, 0 60, 50, 0"
+        "</coordinates></LinearRing></outerBoundaryIs></Polygon></kml>")
+    assert read_aoi(tmp_path / "a.kml").equals(box(60, 50, 61, 51))
+    (tmp_path / "a.geojson").write_text(json.dumps(
+        {"type": "GeometryCollection", "geometries": [mapping(box(60, 50, 61, 51))]}))
+    assert read_aoi(tmp_path / "a.geojson").equals(box(60, 50, 61, 51))

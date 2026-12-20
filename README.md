@@ -49,6 +49,9 @@ metres rather than degrees. Per-day coverage is the union of all usable footprin
 that day clipped to the AOI. Scene-level cloud cover is a whole-tile value, so it is a
 filter, not a per-pixel cloud mask.
 
+At most 1000 scenes are loaded by default. When the search finds more, the tool warns, because
+coverage would come out too low; use a shorter period or raise `--limit`.
+
 ## Tests
 Tests run offline (the STAC search is mocked):
 ```bash
