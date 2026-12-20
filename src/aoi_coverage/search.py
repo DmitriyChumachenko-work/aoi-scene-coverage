@@ -1,6 +1,7 @@
 """Find scenes over an AOI in a public STAC API (no account needed)."""
 from __future__ import annotations
 
+import warnings
 from datetime import datetime
 
 from shapely.geometry import mapping, shape
@@ -17,6 +18,7 @@ PRESETS = {
 def search_scenes(aoi, start: str, end: str, collection: str = "sentinel-2",
                   max_cloud: float | None = None, url: str = EARTH_SEARCH,
                   limit: int = 1000) -> list[Scene]:
+    """Scenes that touch the AOI. Warns when the catalogue holds more than ``limit`` of them."""
     from pystac_client import Client
 
     query = {"eo:cloud_cover": {"lte": max_cloud}} if max_cloud is not None else None
@@ -25,7 +27,7 @@ def search_scenes(aoi, start: str, end: str, collection: str = "sentinel-2",
         intersects=mapping(aoi),
         datetime=f"{start}/{end}",
         query=query,
-        max_items=limit,
+        max_items=limit + 1,
     )
     scenes = []
     for item in search.items():
@@ -38,4 +40,7 @@ def search_scenes(aoi, start: str, end: str, collection: str = "sentinel-2",
             platform=props.get("platform", ""),
             extra={"thumbnail": item.assets["thumbnail"].href if "thumbnail" in item.assets else ""},
         ))
-    return scenes
+    if len(scenes) > limit:
+        warnings.warn(f"more than {limit} scenes found; the rest is left out and coverage is too low. "
+                      "Use a shorter period or a higher limit (--limit)", stacklevel=2)
+    return scenes[:limit]

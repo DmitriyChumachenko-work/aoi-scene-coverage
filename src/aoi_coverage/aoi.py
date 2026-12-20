@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -18,7 +19,7 @@ def _ring(el) -> list[tuple[float, float]]:
     for c in el.iter():
         if _local(c.tag) == "coordinates" and c.text:
             pts = []
-            for tok in c.text.split():
+            for tok in re.sub(r"\s*,\s*", ",", c.text).split():  # some files have spaces after commas
                 lon, lat, *_ = (float(v) for v in tok.split(","))
                 pts.append((lon, lat))
             return pts
@@ -57,6 +58,7 @@ def read_aoi(path: str | Path):
         gj = json.loads(path.read_text(encoding="utf-8"))
         feats = gj["features"] if gj.get("type") == "FeatureCollection" else [gj]
         polys = [shape(f.get("geometry", f)) for f in feats]
+        polys = [p for g in polys for p in (g.geoms if g.geom_type == "GeometryCollection" else [g])]
         polys = [p for p in polys if p.geom_type in ("Polygon", "MultiPolygon")]
     if not polys:
         raise ValueError(f"no polygons found in {path}")

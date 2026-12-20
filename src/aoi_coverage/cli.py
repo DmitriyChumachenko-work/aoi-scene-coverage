@@ -18,12 +18,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-c", "--collection", default="sentinel-2",
                    help=f"preset ({', '.join(PRESETS)}) or STAC collection id")
     p.add_argument("--max-cloud", type=float, help="ignore scenes with more cloud (percent)")
+    p.add_argument("--limit", type=int, default=1000, help="most scenes to load (default 1000)")
     p.add_argument("--stac-url", default=EARTH_SEARCH)
     p.add_argument("-o", "--out-dir", type=Path, default=Path("coverage_report"))
     a = p.parse_args(argv)
 
     aoi = read_aoi(a.aoi)
-    scenes = search_scenes(aoi, a.start, a.end, a.collection, a.max_cloud, a.stac_url)
+    scenes = search_scenes(aoi, a.start, a.end, a.collection, a.max_cloud, a.stac_url, a.limit)
     print(f"found {len(scenes)} scenes")
     per_scene = scene_coverage(aoi, scenes)
     per_day = daily_coverage(aoi, scenes, a.max_cloud)
