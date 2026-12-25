@@ -15,6 +15,23 @@ PRESETS = {
 }
 
 
+def drop_reprocessed(scenes: list[Scene]) -> list[Scene]:
+    """Keep one copy of a Sentinel-2 image that the catalogue holds in several processing versions.
+
+    The archive of 2018-2021 has many images twice, from the original processing and from ESA's
+    reprocessing; the newest version stays. Two parts of one tile with the same version both stay.
+    """
+    newest: dict[tuple, str] = {}
+    keys = []
+    for s in scenes:
+        tile, version = s.extra.get("tile"), s.extra.get("baseline")
+        key = (s.platform, tile, s.datetime.date()) if tile and version else None
+        keys.append(key)
+        if key:
+            newest[key] = max(newest.get(key, ""), version)
+    return [s for s, key in zip(scenes, keys) if key is None or s.extra["baseline"] == newest[key]]
+
+
 def search_scenes(aoi, start: str, end: str, collection: str = "sentinel-2",
                   max_cloud: float | None = None, url: str = EARTH_SEARCH,
                   limit: int = 1000) -> list[Scene]:
@@ -38,9 +55,12 @@ def search_scenes(aoi, start: str, end: str, collection: str = "sentinel-2",
             geometry=shape(item.geometry),
             cloud_cover=props.get("eo:cloud_cover"),
             platform=props.get("platform", ""),
-            extra={"thumbnail": item.assets["thumbnail"].href if "thumbnail" in item.assets else ""},
+            extra={"thumbnail": item.assets["thumbnail"].href if "thumbnail" in item.assets else "",
+                   "scl": item.assets["scl"].href if "scl" in item.assets else "",
+                   "tile": props.get("grid:code", ""),
+                   "baseline": props.get("s2:processing_baseline", "")},
         ))
     if len(scenes) > limit:
         warnings.warn(f"more than {limit} scenes found; the rest is left out and coverage is too low. "
                       "Use a shorter period or a higher limit (--limit)", stacklevel=2)
-    return scenes[:limit]
+    return drop_reprocessed(scenes[:limit])

@@ -18,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-c", "--collection", default="sentinel-2",
                    help=f"preset ({', '.join(PRESETS)}) or STAC collection id")
     p.add_argument("--max-cloud", type=float, help="ignore scenes with more cloud (percent)")
+    p.add_argument("--aoi-cloud", action="store_true",
+                   help="read the cloud mask inside the AOI (Sentinel-2 only, needs rasterio)")
     p.add_argument("--limit", type=int, default=1000, help="most scenes to load (default 1000)")
     p.add_argument("--stac-url", default=EARTH_SEARCH)
     p.add_argument("-o", "--out-dir", type=Path, default=Path("coverage_report"))
@@ -28,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"found {len(scenes)} scenes")
     per_scene = scene_coverage(aoi, scenes)
     per_day = daily_coverage(aoi, scenes, a.max_cloud)
+    if a.aoi_cloud:
+        from .cloud import add_aoi_cloud
+        add_aoi_cloud(aoi, scenes, per_scene, per_day)
 
     a.out_dir.mkdir(parents=True, exist_ok=True)
     write_csv(per_scene, a.out_dir / "scenes.csv")
@@ -38,6 +43,10 @@ def main(argv: list[str] | None = None) -> int:
         best = max(per_day, key=lambda r: r["coverage_pct"])
         print(f"best day: {best['date']} ({best['coverage_pct']}%), "
               f"cumulative: {per_day[-1]['cumulative_pct']}%")
+        if a.aoi_cloud:
+            best = max(per_day, key=lambda r: r["clear_pct"] or 0)
+            print(f"clearest day: {best['date']} ({best['clear_pct']}% of the AOI clear), "
+                  f"seen clear at least once: {per_day[-1]['cumulative_clear_pct']}%")
     print(f"report written to {a.out_dir}")
     return 0
 

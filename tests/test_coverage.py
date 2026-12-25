@@ -122,3 +122,68 @@ def test_unknown_cloud_cover_is_not_counted_as_clear():
     scenes = [Scene("x", datetime(2024, 7, 1), box(70, 50, 72, 52), cloud_cover=None)]
     assert daily_coverage(aoi, scenes, max_cloud=20) == []
     assert daily_coverage(aoi, scenes)[0]["coverage_pct"] == 100
+
+
+def s2(id, version, tile="MGRS-42UXB", scl="x"):
+    return Scene(id, dt(1), box(70, 50, 72, 52), 5.0, "sentinel-2a",
+                 {"tile": tile, "baseline": version, "scl": scl})
+
+
+def test_reprocessed_copy_replaces_the_original():
+    from aoi_coverage.search import drop_reprocessed
+    scenes = [s2("old", "03.00"), s2("new", "05.00"), s2("part", "05.00"),
+              s2("other tile", "03.00", "MGRS-42UYB"), Scene("landsat", dt(1), AOI, 5.0, "landsat-9")]
+    assert [s.id for s in drop_reprocessed(scenes)] == ["new", "part", "other tile", "landsat"]
+
+
+def test_aoi_cloud_counts_pixels_inside_the_aoi():
+    import numpy as np
+    from aoi_coverage.cloud import add_aoi_cloud
+
+    def reader(url, grid):
+        scl = np.full((grid["height"], grid["width"]), 4)
+        half = grid["width"] // 2
+        if url == "west cloudy":
+            scl[:, :half] = 9
+        elif url == "east missing":
+            scl[:, half:] = 0
+        elif url == "broken":
+            raise OSError("timeout")
+        return scl
+
+    scenes = [Scene("a", dt(1), box(70, 50, 72, 52), extra={"scl": "west cloudy"}),
+              Scene("b", dt(1), box(70, 50, 72, 52), extra={"scl": "east missing"}),
+              Scene("c", dt(2), box(70, 50, 72, 52), extra={"scl": "west cloudy"}),
+              Scene("d", dt(3), box(70, 50, 72, 52), extra={"scl": "broken"})]
+    per_scene, per_day = scene_coverage(AOI, scenes), daily_coverage(AOI, scenes)
+    with pytest.warns(UserWarning, match="timeout"):
+        add_aoi_cloud(AOI, scenes, per_scene, per_day, reader)
+    rows = {r["id"]: r for r in per_scene}
+    assert rows["a"]["aoi_cloud_pct"] == pytest.approx(50, abs=1)
+    assert (rows["b"]["aoi_cloud_pct"], rows["d"]["aoi_cloud_pct"]) == (0, None)
+    assert rows["b"]["aoi_clear_pct"] == pytest.approx(50, abs=1)
+    assert [r["clear_pct"] for r in per_day] == [100, pytest.approx(50, abs=1), None]
+    assert per_day[-1]["cumulative_clear_pct"] == 100
+
+
+def test_aoi_cloud_needs_sentinel2():
+    from aoi_coverage.cloud import add_aoi_cloud
+    with pytest.raises(ValueError, match="Sentinel-2"):
+        add_aoi_cloud(AOI, [Scene("ls", dt(1), AOI)], [], [])
+
+
+def test_read_scl_on_the_aoi_grid(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from aoi_coverage.cloud import aoi_grid, read_scl
+
+    grid, inside = aoi_grid(AOI)
+    left, top = grid["transform"].c, grid["transform"].f
+    data = np.full((1, 800, 400), 5, "uint8")  # only the western 8 km
+    with rasterio.open(tmp_path / "scl.tif", "w", driver="GTiff", height=800, width=400, count=1, dtype="uint8",
+                       crs="EPSG:32642", transform=from_origin(left, top, 20, 20), nodata=0) as dst:
+        dst.write(data)
+    scl = read_scl(str(tmp_path / "scl.tif"), grid)
+    assert scl.shape == inside.shape
+    assert (scl[:, 0] == 5).all() and (scl[:, -1] == 0).all()
